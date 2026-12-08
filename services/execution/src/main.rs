@@ -3,10 +3,10 @@ use std::sync::Arc;
 use arena_execution::{
     broker::{AlpacaPaper, Broker, SimBroker},
     config::Config,
+    db,
     http::{router, AppState},
     service::Service,
 };
-use sqlx::postgres::PgPoolOptions;
 
 #[tokio::main]
 async fn main() {
@@ -18,11 +18,9 @@ async fn main() {
             std::process::exit(1);
         }
     };
-    let pool = PgPoolOptions::new()
-        .max_connections(10)
-        .connect(&cfg.database_url)
+    let pool = db::connect(&cfg.database_url)
         .await
-        .expect("database");
+        .expect("database address");
     let alpaca: Option<Arc<dyn Broker>> = if cfg.alpaca_key.is_empty() {
         tracing::warn!("no Alpaca keys: alpaca_paper bots will use the simulator");
         None
