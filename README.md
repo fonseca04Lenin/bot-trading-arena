@@ -25,7 +25,7 @@ The day and night editions below are from a local run on synthetic prices.
 flowchart LR
   A[Alpaca market data] --> I[ingest worker<br/>Python]
   I -->|bars| DB[(Postgres)]
-  I -->|NOTIFY bar_closed| S[strategy workers<br/>5 rule bots]
+  I -->|NOTIFY bar_closed| S[strategy workers<br/>7 rule bots]
   S -->|signal| X[execution service<br/>Rust / Axum]
   X -->|sim fills| DB
   X -->|paper orders| AP[Alpaca paper API]
