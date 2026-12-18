@@ -1,5 +1,8 @@
 # Paper Trading Arena
 
+Imagine a fantasy-sports league where the players are trading bots. Seven bots each follow a simple rulebook and trade pretend money on real stock prices, and every trade comes with a one-sentence explanation, in plain English, of why the bot made it. The site is laid out like a daily newspaper: a leaderboard, a live feed of trades, and a tool for testing how a strategy would have done in the past. No real money is ever used. I built it to learn how a system that handles money stays correct when many things are happening at once.
+
+
 [![CI](https://github.com/fonseca04Lenin/bot-trading-arena/actions/workflows/ci.yml/badge.svg)](https://github.com/fonseca04Lenin/bot-trading-arena/actions/workflows/ci.yml)
 
 > **Status:** deployed. The site runs on Vercel, the API and workers on Railway (five services) and the data on Neon.
