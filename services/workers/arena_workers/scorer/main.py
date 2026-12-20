@@ -33,8 +33,27 @@ def snapshot_equity(conn: psycopg.Connection[dict[str, Any]], now: datetime | No
     return n
 
 
-def prune_heartbeat_log(conn: psycopg.Connection[dict[str, Any]]) -> None:
-    conn.execute("DELETE FROM heartbeat_log WHERE ts < %s", (datetime.now(UTC) - timedelta(days=31),))
+# How long each kind of row is kept. Neon's free plan holds 0.5 GB, and the candle tables grow all day, every day.
+# One-minute candles are only read for the latest price, so two days is plenty. Five-minute candles feed the
+# strategies, the charts and the daily rebuild; the ingest backfill restores 90 days, so keep a little more than that.
+# Heartbeats feed the 30-day uptime figure.
+RETENTION: dict[str, timedelta] = {
+    "1Min": timedelta(days=2),
+    "5Min": timedelta(days=120),
+    "heartbeat_log": timedelta(days=31),
+}
+
+
+def prune_old_data(conn: psycopg.Connection[dict[str, Any]], now: datetime | None = None) -> dict[str, int]:
+    """Delete rows past their retention window. Returns how many were removed from each table."""
+    now = now or datetime.now(UTC)
+    removed: dict[str, int] = {}
+    for tf in ("1Min", "5Min"):
+        cur = conn.execute("DELETE FROM bars WHERE timeframe = %s AND ts < %s", (tf, now - RETENTION[tf]))
+        removed[f"bars_{tf}"] = cur.rowcount
+    cur = conn.execute("DELETE FROM heartbeat_log WHERE ts < %s", (now - RETENTION["heartbeat_log"],))
+    removed["heartbeat_log"] = cur.rowcount
+    return removed
 
 
 SNAPSHOT_EVERY = timedelta(minutes=5)
@@ -49,8 +68,8 @@ def tick(conn: psycopg.Connection[dict[str, Any]]) -> None:
         return
     _last_snapshot = now
     n = snapshot_equity(conn, now)
-    prune_heartbeat_log(conn)
-    log.info("snapshots=%d", n)
+    removed = prune_old_data(conn, now)
+    log.info("snapshots=%d pruned=%s", n, removed)
 
 
 def run() -> None:

@@ -35,7 +35,7 @@ async def _beat() -> None:
             async with db.conn() as c:
                 await c.execute("""INSERT INTO heartbeats (service,last_seen) VALUES ('api', now())
                     ON CONFLICT (service) DO UPDATE SET last_seen=now()""")
-                await c.execute("INSERT INTO heartbeat_log (service, ts) VALUES ('api', now()) ON CONFLICT DO NOTHING")
+                await c.execute("INSERT INTO heartbeat_log (service, ts) VALUES ('api', date_trunc('minute', now())) ON CONFLICT DO NOTHING")
         except Exception as exc:
             log.error("heartbeat failed: %s", exc)
         await asyncio.sleep(30)

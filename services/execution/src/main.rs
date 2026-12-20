@@ -47,7 +47,7 @@ async fn main() {
             )
             .execute(&beat)
             .await;
-            let _ = sqlx::query("INSERT INTO heartbeat_log (service, ts) VALUES ('execution', now()) ON CONFLICT DO NOTHING")
+            let _ = sqlx::query("INSERT INTO heartbeat_log (service, ts) VALUES ('execution', date_trunc('minute', now())) ON CONFLICT DO NOTHING")
                 .execute(&beat)
                 .await;
             tokio::time::sleep(std::time::Duration::from_secs(30)).await;

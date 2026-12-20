@@ -38,3 +38,10 @@ best bot in the subject line. Nothing is served over HTTP; the data leaves only 
 3. To test, also set `REPORT_SEND_ON_START=1`, redeploy, check your inbox, then remove that variable.
 
 A failed send is logged as `daily report failed` and retried on the next tick; it never stops the scorer.
+
+## Keeping the database small (Neon's free plan holds 0.5 GB)
+
+The scorer deletes old rows on every tick (`scorer.RETENTION`): one-minute candles after 2 days, five-minute candles after 120 days
+and heartbeat rows after 31 days. Daily candles, trades, orders and equity snapshots are kept. To see what is using space, run
+`scripts/db_size.sql` in the Neon SQL editor. If the database is already full, stop ingest, strategies and the scorer, run
+`scripts/db_shrink.sql`, then start them again.
