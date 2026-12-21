@@ -110,7 +110,9 @@ def heartbeat(conn: psycopg.Connection[dict[str, Any]], service: str, info: dict
            ON CONFLICT (service) DO UPDATE SET last_seen = EXCLUDED.last_seen, info = EXCLUDED.info""",
         (service, now, json.dumps(info or {})),
     )
-    conn.execute("INSERT INTO heartbeat_log (service, ts) VALUES (%s,%s) ON CONFLICT DO NOTHING", (service, now))
+    # One row per minute is all the uptime figure counts; a row every 30 seconds just doubled the table.
+    conn.execute("INSERT INTO heartbeat_log (service, ts) VALUES (%s,%s) ON CONFLICT DO NOTHING",
+                 (service, now.replace(second=0, microsecond=0)))
 
 
 def upsert_bars(conn: psycopg.Connection[dict[str, Any]], symbol: str, timeframe: str, bars: Sequence[Bar]) -> None:
@@ -118,7 +120,9 @@ def upsert_bars(conn: psycopg.Connection[dict[str, Any]], symbol: str, timeframe
         cur.executemany(
             """INSERT INTO bars (symbol,timeframe,ts,o,h,l,c,v) VALUES (%s,%s,%s,%s,%s,%s,%s,%s)
                ON CONFLICT (symbol,timeframe,ts) DO UPDATE SET o=EXCLUDED.o,h=EXCLUDED.h,
-               l=EXCLUDED.l,c=EXCLUDED.c,v=EXCLUDED.v""",
+               l=EXCLUDED.l,c=EXCLUDED.c,v=EXCLUDED.v
+               WHERE (bars.o,bars.h,bars.l,bars.c,bars.v) IS DISTINCT FROM
+                     (EXCLUDED.o,EXCLUDED.h,EXCLUDED.l,EXCLUDED.c,EXCLUDED.v)""",
             [(symbol, timeframe, b.ts, b.o, b.h, b.l, b.c, b.v) for b in bars],
         )
 
