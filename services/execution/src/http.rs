@@ -1,7 +1,8 @@
 use std::sync::Arc;
+use std::time::Instant;
 
 use axum::{
-    extract::{Path, Request, State},
+    extract::{MatchedPath, Path, Request, State},
     http::StatusCode,
     middleware::{self, Next},
     response::{IntoResponse, Response},
@@ -10,6 +11,7 @@ use axum::{
 };
 use uuid::Uuid;
 
+use crate::metrics::METRICS;
 use crate::service::{NewOrder, Service, ServiceError};
 
 #[derive(Clone)]
@@ -76,6 +78,28 @@ async fn metrics(State(st): State<AppState>) -> Result<String, ServiceError> {
     st.svc.metrics_text().await
 }
 
+/// Counts every request and times it, labelled by route template so `/v1/orders/:id` stays one series.
+async fn track(req: Request, next: Next) -> Response {
+    let route = req
+        .extensions()
+        .get::<MatchedPath>()
+        .map(|p| p.as_str().to_owned())
+        .unwrap_or_else(|| "unmatched".to_owned());
+    let started = Instant::now();
+    let response = next.run(req).await;
+    let status = response.status().as_u16();
+    METRICS.inc(
+        "arena_http_requests_total",
+        &format!("route=\"{route}\",status=\"{status}\""),
+    );
+    METRICS.observe(
+        "arena_http_request_duration_seconds",
+        &format!("route=\"{route}\""),
+        started.elapsed(),
+    );
+    response
+}
+
 pub fn router(state: AppState) -> Router {
     let authed = Router::new()
         .route("/v1/orders", post(post_order))
@@ -85,5 +109,6 @@ pub fn router(state: AppState) -> Router {
         .route("/healthz", get(|| async { "ok" }))
         .route("/metrics", get(metrics))
         .merge(authed)
+        .layer(middleware::from_fn(track))
         .with_state(state)
 }

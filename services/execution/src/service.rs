@@ -1,6 +1,7 @@
 //! Order handling: idempotency, risk checks, broker routing, and the transactional ledger update.
 
 use std::sync::Arc;
+use std::time::Instant;
 
 use chrono::Utc;
 use rust_decimal::Decimal;
@@ -9,6 +10,7 @@ use sqlx::{postgres::PgRow, PgPool, Postgres, Row, Transaction};
 use uuid::Uuid;
 
 use crate::broker::{Broker, BrokerLookup, OrderRequest, StillPending};
+use crate::metrics::{reason_bucket, METRICS};
 use crate::risk::{self, Inputs, Profile, Side, COOLDOWN_MINUTES};
 
 #[derive(Debug, Deserialize)]
@@ -119,13 +121,22 @@ impl Service {
         Ok(row.as_ref().map(record))
     }
 
+    /// Places an order and records how long it took.
     pub async fn place(&self, req: NewOrder) -> Result<OrderRecord, ServiceError> {
+        let started = Instant::now();
+        let result = self.place_inner(req).await;
+        METRICS.observe("arena_place_order_duration_seconds", "", started.elapsed());
+        result
+    }
+
+    async fn place_inner(&self, req: NewOrder) -> Result<OrderRecord, ServiceError> {
         let side = Side::parse(&req.side)
             .ok_or_else(|| ServiceError::BadRequest("side must be BUY or SELL".into()))?;
         if req.idempotency_key.is_empty() {
             return Err(ServiceError::BadRequest("idempotency_key required".into()));
         }
         if let Some(found) = self.existing(&req.idempotency_key, req.signal_id).await? {
+            METRICS.inc("arena_order_idempotent_replays_total", "");
             return Ok(found);
         }
         let bot = sqlx::query("SELECT id, broker, params FROM bots WHERE slug = $1")
@@ -160,6 +171,7 @@ impl Service {
                 .await?
                 .ok_or_else(|| ServiceError::BadRequest("bot has no cash row".into()))?;
         if let Some(found) = self.existing(&req.idempotency_key, req.signal_id).await? {
+            METRICS.inc("arena_order_idempotent_replays_total", "");
             return Ok(found); // lost a race with an identical request
         }
         let price = latest_price(&mut tx, &req.symbol).await?;
@@ -247,6 +259,16 @@ impl Service {
             Ok((q, _)) => ("submitted", *q, None),
             Err(why) => ("rejected", Decimal::ZERO, Some(why.clone())),
         };
+        match &reason {
+            None => METRICS.inc(
+                "arena_order_decisions_total",
+                "outcome=\"submitted\",reason=\"none\"",
+            ),
+            Some(why) => METRICS.inc(
+                "arena_order_decisions_total",
+                &format!("outcome=\"rejected\",reason=\"{}\"", reason_bucket(why)),
+            ),
+        }
         let inserted = sqlx::query(
             "INSERT INTO orders (id, signal_id, bot_id, symbol, side, qty, idempotency_key, broker, status,
                 reject_reason, latency_ms)
@@ -278,6 +300,7 @@ impl Service {
 
         if let Ok((qty, ref_price)) = decision {
             let client_order_id = order_id.to_string();
+            let broker_started = Instant::now();
             let outcome = broker
                 .execute(&OrderRequest {
                     client_order_id: &client_order_id,
@@ -288,6 +311,21 @@ impl Service {
                     is_crypto,
                 })
                 .await;
+            let broker_label = format!("broker=\"{}\"", broker.name());
+            METRICS.observe(
+                "arena_broker_call_duration_seconds",
+                &broker_label,
+                broker_started.elapsed(),
+            );
+            let broker_result = match &outcome {
+                Ok(_) => "filled",
+                Err(e) if e.downcast_ref::<StillPending>().is_some() => "pending",
+                Err(_) => "error",
+            };
+            METRICS.inc(
+                "arena_broker_calls_total",
+                &format!("{broker_label},result=\"{broker_result}\""),
+            );
             let applied = match outcome {
                 Ok(fill) => {
                     self.apply_fill(FillRequest {
@@ -311,6 +349,9 @@ impl Service {
                 }
                 Err(e) => Err(ServiceError::Internal(e.to_string())),
             };
+            if applied.is_ok() {
+                METRICS.inc("arena_fills_total", &format!("side=\"{}\"", side.as_str()));
+            }
             if let Err(ServiceError::Internal(msg) | ServiceError::BadRequest(msg)) = applied {
                 sqlx::query("UPDATE orders SET status='rejected', reject_reason=$2, updated_at=now() WHERE id=$1 AND status='submitted'")
                     .bind(order_id)
@@ -563,6 +604,15 @@ impl Service {
         out.push_str(&format!(
             "arena_signal_to_submit_ms{{quantile=\"0.95\"}} {}\n",
             p95.unwrap_or(0.0)
+        ));
+        out.push_str(&METRICS.render());
+        let idle = self.pool.num_idle() as u32;
+        let size = self.pool.size();
+        out.push_str("# HELP arena_db_pool_connections Database pool connections by state.\n");
+        out.push_str("# TYPE arena_db_pool_connections gauge\n");
+        out.push_str(&format!(
+            "arena_db_pool_connections{{state=\"idle\"}} {idle}\narena_db_pool_connections{{state=\"busy\"}} {}\n",
+            size.saturating_sub(idle)
         ));
         Ok(out)
     }

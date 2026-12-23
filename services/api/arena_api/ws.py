@@ -8,7 +8,7 @@ from typing import Any
 import psycopg
 from fastapi import WebSocket, WebSocketDisconnect
 
-from . import board, db
+from . import board, db, metrics
 
 log = logging.getLogger("api.ws")
 CHANNELS = {"trades", "equity", "ticker"}
@@ -23,6 +23,7 @@ class Hub:
             if channel in subs:
                 try:
                     await ws.send_json(event)
+                    metrics.WS_EVENTS.labels(channel).inc()
                 except Exception:
                     self.clients.pop(ws, None)
 
@@ -38,10 +39,12 @@ class Hub:
             except asyncio.CancelledError:
                 raise
             except Exception as exc:
+                metrics.LISTEN_ERRORS.inc()
                 log.error("listen error: %s", exc)
                 await asyncio.sleep(3)
 
     async def handle(self, channel: str, payload: str) -> None:
+        metrics.NOTIFY_EVENTS.labels(channel).inc()
         if channel == "trade_filled":
             rows = await db.fetch(board.TRADE_SELECT + " WHERE o.id = %s", payload)
             if rows:
@@ -58,6 +61,7 @@ class Hub:
     async def serve(self, ws: WebSocket) -> None:
         await ws.accept()
         self.clients[ws] = set()
+        metrics.WS_CLIENTS.inc()
 
         async def pinger() -> None:
             while True:
@@ -76,3 +80,4 @@ class Hub:
         finally:
             ping.cancel()
             self.clients.pop(ws, None)
+            metrics.WS_CLIENTS.dec()

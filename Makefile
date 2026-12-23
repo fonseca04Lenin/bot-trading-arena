@@ -7,7 +7,7 @@ DATABASE_URL ?= postgresql://arena@localhost:5433/arena
 TEST_DATABASE_URL ?= postgresql://arena@localhost:5433/arena_test
 export DATABASE_URL TEST_DATABASE_URL
 
-.PHONY: setup db migrate dev stop test lint eval eval-seed eval-live types
+.PHONY: setup db migrate dev stop test lint eval eval-seed eval-live types monitoring monitoring-down k8s-up k8s-down
 
 setup:
 	python3.12 -m venv .venv
@@ -56,3 +56,24 @@ eval-live:
 types:
 	$(PY)/python scripts/export_openapi.py > apps/web/openapi.json
 	cd apps/web && npx openapi-typescript openapi.json -o src/lib/api-types.ts
+
+# Prometheus (http://localhost:9090) and Grafana (http://localhost:3001) for the services `make dev` runs. Needs Docker.
+monitoring:
+	docker compose --profile monitoring up -d prometheus grafana
+	@echo "Grafana http://localhost:3001 (dashboard: Arena overview)   Prometheus http://localhost:9090"
+
+monitoring-down:
+	docker compose --profile monitoring stop prometheus grafana
+
+# The whole stack in a local Kubernetes cluster (kind), with Prometheus and Grafana. Needs docker, kind and kubectl.
+k8s-up:
+	docker build -f deploy/Dockerfile.python --build-arg WITH_KRONOS=0 -t arena-python:local .
+	docker build -f deploy/Dockerfile.execution -t arena-execution:local .
+	kind get clusters | grep -qx arena || kind create cluster --name arena
+	kind load docker-image arena-python:local arena-execution:local --name arena
+	kubectl kustomize --load-restrictor=LoadRestrictionsNone deploy/k8s | kubectl apply -f -
+	@echo "Grafana:  kubectl -n arena port-forward svc/grafana 3001:3000   then http://localhost:3001"
+	@echo "API:      kubectl -n arena port-forward svc/api 8000:8000"
+
+k8s-down:
+	kind delete cluster --name arena

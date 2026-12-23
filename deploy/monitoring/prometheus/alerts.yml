@@ -1,0 +1,55 @@
+# Alert rules. Prometheus evaluates them and shows firing alerts at /alerts; wire Alertmanager to send them somewhere.
+groups:
+  - name: arena
+    rules:
+      - alert: ArenaServiceDown
+        expr: up{job=~"arena-.*"} == 0
+        for: 2m
+        labels: { severity: page }
+        annotations:
+          summary: "{{ $labels.job }} is not answering scrapes"
+
+      - alert: ArenaHeartbeatStale
+        expr: arena_service_heartbeat_age_seconds > 120
+        for: 2m
+        labels: { severity: page }
+        annotations:
+          summary: "{{ $labels.service }} has not checked in for {{ $value | humanizeDuration }}"
+          description: "Each service writes a heartbeat row every 30 seconds. A worker that died stops writing it."
+
+      - alert: ArenaMarketDataStale
+        expr: arena_last_bar_age_seconds > 900
+        for: 5m
+        labels: { severity: warn }
+        annotations:
+          summary: "No new price bar for {{ $value | humanizeDuration }}"
+
+      - alert: ArenaOrderLatencyHigh
+        expr: histogram_quantile(0.95, sum by (le) (rate(arena_place_order_duration_seconds_bucket[5m]))) > 1
+        for: 5m
+        labels: { severity: warn }
+        annotations:
+          summary: "p95 time to place an order is {{ $value | humanizeDuration }}"
+
+      - alert: ArenaBrokerErrors
+        expr: sum by (broker) (rate(arena_broker_calls_total{result="error"}[10m])) > 0
+        for: 10m
+        labels: { severity: warn }
+        annotations:
+          summary: "Broker {{ $labels.broker }} keeps returning errors"
+
+      - alert: ArenaApiErrorRateHigh
+        expr: >
+          sum(rate(arena_api_http_requests_total{status=~"5.."}[5m]))
+          / clamp_min(sum(rate(arena_api_http_requests_total[5m])), 0.001) > 0.05
+        for: 5m
+        labels: { severity: warn }
+        annotations:
+          summary: "More than 5% of API requests are failing"
+
+      - alert: ArenaApiPoolExhausted
+        expr: arena_api_db_pool_requests_waiting > 0
+        for: 5m
+        labels: { severity: warn }
+        annotations:
+          summary: "API requests are waiting for a database connection"

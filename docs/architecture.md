@@ -35,7 +35,7 @@ The Desk backtester replays daily candles with each bot's live params, so it now
 - Brokers: `sim` fills at the latest price with 2 bp of slippage; `alpaca_paper` submits a market order to Alpaca's paper API and polls for the fill.
   If no Alpaca keys are configured, `alpaca_paper` bots fall back to the simulator and the order records the broker actually used.
 - A fill, the position change and the cash change commit in one transaction; any failure rolls all three back.
-- `/metrics` reports orders by status and p50/p95 signal-to-submit latency.
+- `/metrics` reports orders by status, p50/p95 signal-to-submit latency, and the Prometheus series described in [monitoring.md](monitoring.md).
 
 ## The Analyst's forecaster (Kronos)
 

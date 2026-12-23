@@ -1,0 +1,33 @@
+# Everything in the arena namespace. Apply with `make k8s-up` (it passes --load-restrictor so the dashboard,
+# alert rules and migrations can be read from their normal folders instead of being copied here).
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: arena
+resources:
+  - namespace.yaml
+  - postgres.yaml
+  - migrate-job.yaml
+  - execution.yaml
+  - api.yaml
+  - workers.yaml
+  - prometheus.yaml
+  - grafana.yaml
+configMapGenerator:
+  - name: migrations
+    files:
+      - ../../db/migrations/20261102000000_init.sql
+      - ../../db/migrations/20261106000000_report_log.sql
+      - ../../db/migrations/20261107000000_shorts.sql
+  - name: prometheus-config
+    files:
+      - prometheus.yml=prometheus-k8s.yml
+      - alerts.yml=../monitoring/prometheus/alerts.yml
+  - name: grafana-provisioning
+    files:
+      - datasource.yml=../monitoring/grafana/provisioning/datasources/prometheus.yml
+      - dashboards.yml=k8s-dashboards-provider.yml
+  - name: grafana-dashboards
+    files:
+      - arena-overview.json=../monitoring/grafana/dashboards/arena-overview.json
+generatorOptions:
+  disableNameSuffixHash: true

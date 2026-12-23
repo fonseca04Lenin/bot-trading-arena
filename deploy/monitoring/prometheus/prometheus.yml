@@ -1,0 +1,22 @@
+# Prometheus for the local compose stack. The Arena services run on the host (make dev), so Prometheus reaches them
+# through host.docker.internal. In Kubernetes the same jobs use service DNS names: see deploy/k8s/monitoring.yaml.
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+
+rule_files:
+  - /etc/prometheus/alerts.yml
+
+scrape_configs:
+  - job_name: arena-execution
+    metrics_path: /metrics
+    static_configs:
+      - targets: ["host.docker.internal:8081"]
+
+  - job_name: arena-api
+    metrics_path: /metrics
+    # If METRICS_TOKEN is set on the API, put the same value in deploy/monitoring/prometheus/api-token and uncomment:
+    # authorization:
+    #   credentials_file: /etc/prometheus/api-token
+    static_configs:
+      - targets: ["host.docker.internal:8000"]

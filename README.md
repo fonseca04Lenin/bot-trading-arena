@@ -61,6 +61,12 @@ Open http://localhost:3000. With no API keys, prices come from a synthetic rando
 (`MARKET_DATA_SOURCE=synthetic`, refused in production).
 Copy `.env.example` to `.env` to add keys. Stop everything with `make stop`.
 
+## Monitoring
+
+Both services expose Prometheus metrics, and a Grafana dashboard and alert rules ship in the repo. `make monitoring` starts
+Prometheus and Grafana next to `make dev`; `make k8s-up` runs the whole stack in a local Kubernetes cluster. What is
+measured, the alerts, and how to secure `/metrics` in production are in [docs/monitoring.md](docs/monitoring.md).
+
 ## Tests
 
 ```bash

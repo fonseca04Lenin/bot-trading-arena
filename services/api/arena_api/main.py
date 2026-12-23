@@ -19,7 +19,7 @@ from fastapi import FastAPI, HTTPException, Query, Request, Response, WebSocket
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
-from . import backtest, board, db
+from . import backtest, board, db, metrics
 from .copy import GLOSSARY
 from .ratelimit import RateLimiter
 from .ws import Hub
@@ -63,6 +63,10 @@ async def request_log(request: Request, call_next: Any) -> Response:
     t0 = time.perf_counter()
     response: Response = await call_next(request)
     response.headers["x-request-id"] = rid
+    # The route template ("/api/bots/{slug}"), not the URL, so one route is one series however many bots exist.
+    route = getattr(request.scope.get("route"), "path", "unmatched")
+    metrics.HTTP_REQUESTS.labels(request.method, route, str(response.status_code)).inc()
+    metrics.HTTP_LATENCY.labels(route).observe(time.perf_counter() - t0)
     sys.stdout.write(json.dumps({"ts": datetime.now(UTC).isoformat(), "request_id": rid, "method": request.method,
                                  "path": request.url.path, "status": response.status_code,
                                  "ms": round((time.perf_counter() - t0) * 1000, 1)}) + "\n")
@@ -78,6 +82,16 @@ async def unhandled(_: Request, exc: Exception) -> JSONResponse:
 @app.exception_handler(HTTPException)
 async def http_error(_: Request, exc: HTTPException) -> JSONResponse:
     return JSONResponse({"error": {"code": exc.status_code, "message": exc.detail}}, status_code=exc.status_code)
+
+
+@app.get("/metrics", include_in_schema=False)
+async def prometheus_metrics(request: Request) -> Response:
+    """Prometheus scrape target. Set METRICS_TOKEN in production so only your Prometheus can read it."""
+    token = os.environ.get("METRICS_TOKEN")
+    if token and request.headers.get("authorization") != f"Bearer {token}":
+        return JSONResponse({"error": {"code": 401, "message": "metrics token required"}}, status_code=401)
+    body, content_type = await metrics.render()
+    return Response(body, media_type=content_type)
 
 
 def cached(response: Response, seconds: int) -> None:

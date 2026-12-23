@@ -372,6 +372,41 @@ async fn metrics_report_orders_and_latency() {
     assert!(text.contains("quantile=\"0.95\""));
 }
 
+#[tokio::test]
+async fn metrics_count_decisions_fills_replays_and_pool() {
+    let e = setup().await;
+    let s1 = signal(&e.pool, "crossover", "AAPL").await;
+    e.svc
+        .place(order(s1, "crossover", "AAPL", "BUY", dec!(0.10)))
+        .await
+        .unwrap();
+    // The same request again is answered from the stored order, not placed twice.
+    e.svc
+        .place(order(s1, "crossover", "AAPL", "BUY", dec!(0.10)))
+        .await
+        .unwrap();
+    // A second buy of the same symbol is refused by the cooldown rule.
+    let s2 = signal(&e.pool, "crossover", "AAPL").await;
+    e.svc
+        .place(order(s2, "crossover", "AAPL", "BUY", dec!(0.10)))
+        .await
+        .unwrap();
+    let text = e.svc.metrics_text().await.unwrap();
+    // The registry is shared by every test in this process, so check that each series exists, not its exact count.
+    for series in [
+        "arena_order_decisions_total{outcome=\"submitted\",reason=\"none\"}",
+        "arena_order_decisions_total{outcome=\"rejected\",reason=\"cooldown\"}",
+        "arena_order_idempotent_replays_total ",
+        "arena_fills_total{side=\"BUY\"}",
+        "arena_broker_calls_total{broker=\"sim\",result=\"filled\"}",
+        "arena_place_order_duration_seconds_count ",
+        "arena_broker_call_duration_seconds_bucket{broker=\"sim\",le=\"+Inf\"}",
+        "arena_db_pool_connections{state=\"idle\"}",
+    ] {
+        assert!(text.contains(series), "missing {series} in:\n{text}");
+    }
+}
+
 #[derive(Clone, Copy)]
 enum Look {
     Filled,

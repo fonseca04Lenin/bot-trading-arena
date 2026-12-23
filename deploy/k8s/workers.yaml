@@ -1,0 +1,64 @@
+# The three long-running workers. They share one image; the command picks the process. Synthetic prices, no API keys.
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: ingest, labels: { app: ingest } }
+spec:
+  replicas: 1
+  selector: { matchLabels: { app: ingest } }
+  template:
+    metadata: { labels: { app: ingest } }
+    spec:
+      containers:
+        - name: ingest
+          image: arena-python:local
+          imagePullPolicy: Never
+          command: ["arena-ingest"]
+          env:
+            - { name: DATABASE_URL, value: "postgresql://arena@postgres:5432/arena" }
+            - { name: MARKET_DATA_SOURCE, value: synthetic }
+            - { name: SYNTHETIC_SPEED, value: "60" }
+            - { name: ARENA_FORCE_MARKET_OPEN, value: "1" }
+          resources: { requests: { cpu: 50m, memory: 128Mi }, limits: { memory: 512Mi } }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: strategies, labels: { app: strategies } }
+spec:
+  replicas: 1
+  selector: { matchLabels: { app: strategies } }
+  template:
+    metadata: { labels: { app: strategies } }
+    spec:
+      containers:
+        - name: strategies
+          image: arena-python:local
+          imagePullPolicy: Never
+          command: ["arena-strategies"]
+          env:
+            - { name: DATABASE_URL, value: "postgresql://arena@postgres:5432/arena" }
+            - { name: EXECUTION_URL, value: "http://execution:8081" }
+            - { name: MARKET_DATA_SOURCE, value: synthetic }
+            - { name: ARENA_FORCE_MARKET_OPEN, value: "1" }
+            - { name: KRONOS_DISABLED, value: "1" }
+            - name: ARENA_KEY
+              valueFrom: { secretKeyRef: { name: arena-secrets, key: ARENA_KEY } }
+          resources: { requests: { cpu: 50m, memory: 128Mi }, limits: { memory: 512Mi } }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: scorer, labels: { app: scorer } }
+spec:
+  replicas: 1
+  selector: { matchLabels: { app: scorer } }
+  template:
+    metadata: { labels: { app: scorer } }
+    spec:
+      containers:
+        - name: scorer
+          image: arena-python:local
+          imagePullPolicy: Never
+          command: ["arena-scorer"]
+          env:
+            - { name: DATABASE_URL, value: "postgresql://arena@postgres:5432/arena" }
+            - { name: ARENA_FORCE_MARKET_OPEN, value: "1" }
+          resources: { requests: { cpu: 50m, memory: 128Mi }, limits: { memory: 512Mi } }

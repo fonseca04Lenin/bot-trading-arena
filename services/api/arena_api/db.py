@@ -28,6 +28,11 @@ async def close_pool() -> None:
         _pool = None
 
 
+def pool_stats() -> dict[str, Any]:
+    """The pool's own counters (size, free connections, waiting requests); empty before the pool opens."""
+    return dict(_pool.get_stats()) if _pool else {}
+
+
 @asynccontextmanager
 async def conn() -> AsyncIterator[Any]:
     assert _pool is not None, "pool not open"

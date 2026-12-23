@@ -1,0 +1,29 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: api, labels: { app: api } }
+spec:
+  replicas: 1
+  selector: { matchLabels: { app: api } }
+  template:
+    metadata:
+      labels: { app: api }
+      annotations: { prometheus.io/scrape: "true", prometheus.io/port: "8000", prometheus.io/path: /metrics }
+    spec:
+      containers:
+        - name: api
+          image: arena-python:local
+          imagePullPolicy: Never
+          command: ["uvicorn", "arena_api.main:app", "--host", "0.0.0.0", "--port", "8000"]
+          env:
+            - { name: DATABASE_URL, value: "postgresql://arena@postgres:5432/arena" }
+            - { name: CORS_ORIGINS, value: "http://localhost:3000" }
+          ports: [{ containerPort: 8000, name: http }]
+          readinessProbe: { httpGet: { path: /metrics, port: http }, periodSeconds: 5 }
+          resources: { requests: { cpu: 50m, memory: 128Mi }, limits: { memory: 512Mi } }
+---
+apiVersion: v1
+kind: Service
+metadata: { name: api }
+spec:
+  selector: { app: api }
+  ports: [{ name: http, port: 8000, targetPort: http }]

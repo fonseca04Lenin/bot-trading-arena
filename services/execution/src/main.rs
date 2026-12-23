@@ -5,6 +5,7 @@ use arena_execution::{
     config::Config,
     db,
     http::{router, AppState},
+    metrics::METRICS,
     service::Service,
 };
 
@@ -58,8 +59,15 @@ async fn main() {
     tokio::spawn(async move {
         loop {
             tokio::time::sleep(std::time::Duration::from_secs(60)).await;
-            if let Err(e) = sweeper.reconcile_stale().await {
-                tracing::warn!("reconcile failed: {e:?}");
+            match sweeper.reconcile_stale().await {
+                Ok(settled) => {
+                    METRICS.inc("arena_reconcile_runs_total", "result=\"ok\"");
+                    METRICS.add("arena_reconcile_settled_total", "", settled as u64);
+                }
+                Err(e) => {
+                    METRICS.inc("arena_reconcile_runs_total", "result=\"error\"");
+                    tracing::warn!("reconcile failed: {e:?}");
+                }
             }
         }
     });

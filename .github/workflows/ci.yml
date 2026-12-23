@@ -19,6 +19,8 @@ jobs:
       - uses: actions/setup-python@v5
         with: { python-version: "3.12" }
       - run: pip install -e "services/workers[dev]" -e "services/api[dev]"
+      - name: Grafana dashboard JSON is up to date
+        run: python deploy/monitoring/grafana/build_dashboard.py && git diff --exit-code deploy/monitoring/grafana/dashboards
       - name: Migrations apply to a throwaway Postgres
         run: scripts/migrate.sh
       - run: cd services/workers && ruff check . && mypy arena_workers && pytest -q
