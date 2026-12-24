@@ -19,14 +19,17 @@ from .models import Bar, Position
 BREAKERS: dict[str, Any] = {"daily_loss_limit": 0.03, "max_drawdown": 0.30}
 # The Crossover trades daily candles, sizes each position so it moves about 0.3% of equity a day, and may put up to
 # 20% of equity in one symbol (the execution service reads `max_position_pct` too). See strategies/rules.py for why.
-DAILY_TREND: dict[str, Any] = {"timeframe": "1Day", "risk_per_day": 0.003, "max_position_pct": 0.20, **BREAKERS}
+# `stop_loss` sells a position that closes that far below its cost: 8% for the Crossover, 10% for the Rubber Band,
+# which buys sharp drops and needs more room. Both only look at the daily close.
+DAILY_TREND: dict[str, Any] = {"timeframe": "1Day", "risk_per_day": 0.003, "max_position_pct": 0.20,
+                               "stop_loss": 0.08, **BREAKERS}
 
 BOT_SEED: list[dict[str, Any]] = [
     {"slug": "crossover", "name": "The Crossover", "kind": "crossover", "broker": "alpaca_paper",
      "params": {"fast": 20, "slow": 50, **DAILY_TREND}, "silks": {"pattern": "quartered", "colors": ["ink", "spot"]}},
     {"slug": "rubber-band", "name": "The Rubber Band", "kind": "rubber-band", "broker": "sim",
      "params": {"period": 2, "buy_below": 10, "trend": 200, "exit_ma": 5, "timeframe": "1Day",
-                "risk_per_day": 0.004, "max_position_pct": 0.20, **BREAKERS},
+                "risk_per_day": 0.004, "max_position_pct": 0.20, "stop_loss": 0.10, **BREAKERS},
      "silks": {"pattern": "hooped", "colors": ["ochre", "ink"]}},
     {"slug": "breakout", "name": "The Breakout", "kind": "breakout", "broker": "sim",
      "params": {"entry": 20, "exit": 10}, "silks": {"pattern": "chevron", "colors": ["slate", "paper"]}},

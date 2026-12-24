@@ -106,3 +106,41 @@ def test_scorecard_sells_when_checks_fail() -> None:
 def test_scorecard_warmup() -> None:
     assert Scorecard().on_bar("AAPL", make_bars([100.0] * 50), None) is None
     assert isinstance(build_strategy("scorecard"), Scorecard)
+
+
+def _daily(closes: list[float]):  # type: ignore[no-untyped-def]
+    return make_bars(closes)
+
+
+def test_crossover_stop_loss_sells_a_position_that_closed_far_below_cost() -> None:
+    closes = [100.0] * 60 + [110.0] * 10  # uptrend, still above the slow average
+    held = Position("AAPL", 5, 120.0)  # paid 120, now 110: 8.3% under
+    sig = Crossover(timeframe="1Day", stop_loss=0.08).on_bar("AAPL", _daily(closes), held)
+    assert sig is not None and sig.side == "SELL" and "stop-loss" in sig.rationale
+    assert Crossover(timeframe="1Day", stop_loss=0.10).on_bar("AAPL", _daily(closes), held) is None
+    assert Crossover(timeframe="1Day").on_bar("AAPL", _daily(closes), held) is None  # off by default
+
+
+def test_crossover_does_not_rebuy_a_stock_that_just_fell_by_the_stop() -> None:
+    # Trend average still says up, but the price is 12% below its recent high: that is the stock it was stopped out of.
+    closes = [100.0] * 50 + [130.0] * 15 + [114.0] * 3
+    assert Crossover(timeframe="1Day", stop_loss=0.08).on_bar("AAPL", _daily(closes), None) is None
+    sig = Crossover(timeframe="1Day").on_bar("AAPL", _daily(closes), None)
+    assert sig is not None and sig.side == "BUY"
+
+
+def test_rubber_band_stop_loss_and_no_rebuy_into_the_fall() -> None:
+    falling = _daily([200.0] * 20 + [200.0 - 4 * i for i in range(1, 11)])  # ends at 160, 18% under its recent high
+    held = Position("MSFT", 1, 190.0)  # 160 is 15.8% under what it paid
+    rb = RubberBand(timeframe="1Day", stop_loss=0.10)
+    sig = rb.on_bar("MSFT", falling, held)
+    assert sig is not None and sig.side == "SELL" and "stop-loss" in sig.rationale
+    assert RubberBand(timeframe="1Day").on_bar("MSFT", falling, held) is None  # stop off: it just holds on
+    assert rb.on_bar("MSFT", falling, None) is None  # flat: it will not buy a stock that has just dropped this far
+    assert RubberBand(timeframe="1Day").on_bar("MSFT", falling, None) is not None
+
+
+def test_stop_loss_comes_from_bot_params() -> None:
+    assert build_strategy("crossover", {"timeframe": "1Day", "stop_loss": 0.08}).stop_loss == 0.08  # type: ignore[union-attr]
+    assert build_strategy("rubber-band", {"stop_loss": 0.1}).stop_loss == 0.1  # type: ignore[union-attr]
+    assert build_strategy("crossover", {}).stop_loss == 0.0  # type: ignore[union-attr]
