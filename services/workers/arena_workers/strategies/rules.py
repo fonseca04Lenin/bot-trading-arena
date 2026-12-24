@@ -23,6 +23,7 @@ MIN_PCT = 0.02
 LOOKBACK_BARS = 120  # bars the live worker loads for each decision
 DAILY = "1Day"
 VOL_DAYS = 20
+RECENT_BARS = 10  # how far back `_fell_hard` looks for the recent high
 
 
 def _px(x: float) -> str:
@@ -35,6 +36,24 @@ def _qty_hint(price: float, equity: float = 100_000.0) -> float:
 
 def _unit(timeframe: str) -> str:
     return "day" if timeframe == DAILY else "bar"
+
+
+def _stopped(position: Position | None, px: float, stop_loss: float) -> bool:
+    """True when a held position has closed more than `stop_loss` below what was paid for it. 0 turns it off."""
+    return position is not None and stop_loss > 0 and px < position.avg_cost * (1.0 - stop_loss)
+
+
+def _fell_hard(closes: Sequence[float], stop_loss: float) -> bool:
+    """True when the price is already `stop_loss` below its recent high. The bots hold no memory of a stop-out, so
+    this is what keeps them from buying the same falling stock back the next day and taking the same loss again."""
+    return stop_loss > 0 and len(closes) >= RECENT_BARS and closes[-1] < max(closes[-RECENT_BARS:]) * (1.0 - stop_loss)
+
+
+def _stop_signal(slug: str, symbol: str, position: Position, px: float, ts: Any, stop_loss: float,
+                 ev: list[dict[str, float | str]]) -> Signal:
+    why = (f"Sold {symbol} at ${_px(px)}: it closed {stop_loss:.0%} below the ${_px(position.avg_cost)} paid for it, "
+           "which is the stop-loss.")
+    return Signal(slug, symbol, "SELL", 0.0, why, ts, ev)
 
 
 def _size(closes: Sequence[float], risk_per_day: float, max_pct: float) -> tuple[float, str]:
@@ -50,9 +69,9 @@ class Crossover:
     slug = "crossover"
 
     def __init__(self, fast: int = 20, slow: int = 50, timeframe: str = "5Min", risk_per_day: float = 0.0,
-                 max_pct: float = BUY_PCT) -> None:
+                 max_pct: float = BUY_PCT, stop_loss: float = 0.0) -> None:
         self.fast, self.slow, self.timeframe = fast, slow, timeframe
-        self.risk_per_day, self.max_pct = risk_per_day, max_pct
+        self.risk_per_day, self.max_pct, self.stop_loss = risk_per_day, max_pct, stop_loss
         self.history_bars = slow + VOL_DAYS + 10 if timeframe == DAILY else LOOKBACK_BARS
 
     def on_bar(
@@ -70,9 +89,11 @@ class Crossover:
             {"metric": f"SMA{self.fast}", "value": round(f1, 2)},
             {"metric": f"SMA{self.slow}", "value": round(s1, 2)},
         ]
+        if position is not None and _stopped(position, px, self.stop_loss):
+            return _stop_signal(self.slug, symbol, position, px, ts, self.stop_loss, ev)
         # On daily candles it buys whenever the trend is up and it is flat, so a missed day or a full book does not
         # cost it the whole trend. On five-minute candles that would re-buy constantly, so it waits for the cross.
-        if f1 > s1 and (daily or f0 <= s0) and position is None:
+        if f1 > s1 and (daily or f0 <= s0) and position is None and not _fell_hard(closes, self.stop_loss):
             pct, sized = _size(closes, self.risk_per_day, self.max_pct)
             verb = "is above" if daily else "crossed above"
             why = (
@@ -99,10 +120,10 @@ class RubberBand:
 
     def __init__(self, period: int = 14, buy_below: float = 30.0, sell_above: float = 70.0,
                  timeframe: str = "5Min", trend: int = 0, exit_ma: int = 0, risk_per_day: float = 0.0,
-                 max_pct: float = BUY_PCT) -> None:
+                 max_pct: float = BUY_PCT, stop_loss: float = 0.0) -> None:
         self.period, self.buy_below, self.sell_above = period, buy_below, sell_above
         self.timeframe, self.trend, self.exit_ma = timeframe, trend, exit_ma
-        self.risk_per_day, self.max_pct = risk_per_day, max_pct
+        self.risk_per_day, self.max_pct, self.stop_loss = risk_per_day, max_pct, stop_loss
         self.history_bars = max(trend + 10, LOOKBACK_BARS) if timeframe == DAILY else LOOKBACK_BARS
 
     def on_bar(
@@ -116,6 +137,8 @@ class RubberBand:
         px, ts, unit = closes[-1], bars[-1].ts, _unit(self.timeframe)
         ev: list[dict[str, float | str]] = [{"metric": f"RSI{self.period}", "value": round(r, 1)}]
         if position is not None:
+            if _stopped(position, px, self.stop_loss):
+                return _stop_signal(self.slug, symbol, position, px, ts, self.stop_loss, ev)
             if self.exit_ma:
                 avg = sma(closes, self.exit_ma)
                 if avg is None or px <= avg:
@@ -130,7 +153,7 @@ class RubberBand:
                 )
                 return Signal(self.slug, symbol, "SELL", 0.0, why, ts, ev)
             return None
-        if r >= self.buy_below:
+        if r >= self.buy_below or _fell_hard(closes, self.stop_loss):
             return None
         still_up = ""
         if self.trend:
@@ -248,6 +271,7 @@ def build_strategy(
     p: dict[str, Any] = params or {}
     timeframe = str(p.get("timeframe", "5Min"))
     risk, cap = float(p.get("risk_per_day", 0.0)), float(p.get("max_position_pct", BUY_PCT))
+    stop = float(p.get("stop_loss", 0.0))
     if kind == "kronos":
         if forecaster is None:
             return Scorecard()  # no model loaded (see forecast.load_forecaster): keep the Analyst trading on rules
@@ -255,10 +279,10 @@ def build_strategy(
                               p.get("stop_loss", 0.005), bool(p.get("allow_short", False)),
                               trade_crypto=bool(p.get("trade_crypto", True)))
     if kind == "crossover":
-        return Crossover(int(p.get("fast", 20)), int(p.get("slow", 50)), timeframe, risk, cap)
+        return Crossover(int(p.get("fast", 20)), int(p.get("slow", 50)), timeframe, risk, cap, stop)
     if kind == "rubber-band":
         return RubberBand(int(p.get("period", 14)), p.get("buy_below", 30.0), p.get("sell_above", 70.0),
-                          timeframe, int(p.get("trend", 0)), int(p.get("exit_ma", 0)), risk, cap)
+                          timeframe, int(p.get("trend", 0)), int(p.get("exit_ma", 0)), risk, cap, stop)
     if kind == "breakout":
         return Breakout(int(p.get("entry", 20)), int(p.get("exit", 10)), timeframe, risk, cap)
     if kind == "index":
