@@ -16,6 +16,9 @@ class Settings:
     anthropic_key: str
     agent_model: str
     agent_max_calls: int
+    grok_key: str
+    grok_model: str
+    grok_base_url: str
 
 
 def load_settings() -> Settings:
@@ -33,4 +36,7 @@ def load_settings() -> Settings:
         anthropic_key=e("ANTHROPIC_API_KEY", ""),
         agent_model=e("AGENT_MODEL", "claude-sonnet-5-5"),
         agent_max_calls=int(e("AGENT_MAX_CALLS_PER_DAY", "30")),
+        grok_key=e("GROK_API_KEY", ""),
+        grok_model=e("GROK_MODEL", "grok-4.3"),
+        grok_base_url=e("GROK_BASE_URL", "https://api.grok.com/v1"),
     )

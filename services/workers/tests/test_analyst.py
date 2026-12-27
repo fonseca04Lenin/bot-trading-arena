@@ -110,3 +110,147 @@ def test_eval_suite_replays_cleanly() -> None:
                          env={"PYTHONPATH": f"{ROOT}/evals/analyst:{ROOT}/services/workers", "PATH": ""})
     assert out.returncode == 0, out.stdout + out.stderr
     assert json.loads((ROOT / "evals/analyst/report.json").read_text())["pass_rate"] == 1.0
+
+
+# ---- shorting and the Grok client
+
+SHORTABLE = {"decisions": [{"symbol": "AAPL", "action": "SHORT", "target_pct": 0.07, "confidence": 0.5,
+                            "rationale": "AAPL RSI is 78.2, stretched.", "evidence": [{"metric": "rsi14", "value": 78.2}]}]}
+
+
+def _held(*rows: tuple[str, str, float, float]) -> dict[str, Any]:
+    return {**PF, "positions": [{"symbol": s, "side": side, "qty": q, "last": px} for s, side, q, px in rows],
+            "open_slots": 5 - len(rows)}
+
+
+def test_short_cover_and_the_rules_around_them() -> None:
+    tb = toolbox_with({"rsi14": 78.2})
+    assert review(SHORTABLE, tb, PF, True).approved[0].action == "SHORT"
+    crypto = {"decisions": [{**SHORTABLE["decisions"][0], "symbol": "BTC/USD"}]}
+    assert review(crypto, tb, PF, True).dropped[0][1] == "cannot_short_crypto"
+    assert review(SHORTABLE, tb, PF, True, entries_open=False).dropped[0][1] == "outside_entry_window"
+    assert review(SHORTABLE, tb, _held(("AAPL", "short", -50.0, 200.0)), True).dropped[0][1] == "already_holding"
+    full = _held(("MSFT", "short", -60.0, 400.0))  # $24,000 of shorts, plus $18,000 below: 10% more passes 50%
+    big = {"decisions": [{**SHORTABLE["decisions"][0], "target_pct": 0.10}]}
+    assert review(big, tb, {**full, "positions": full["positions"] + [
+        {"symbol": "JPM", "side": "short", "qty": -60.0, "last": 300.0}]}, True).dropped[0][1] == "short_book_full"
+
+
+def test_cover_needs_a_short_and_sell_needs_a_long() -> None:
+    tb = toolbox_with({"rsi14": 40.0})
+    cover = {"decisions": [{"symbol": "AAPL", "action": "COVER", "confidence": 0.5, "rationale": "AAPL RSI is 40.0.",
+                            "evidence": [{"metric": "rsi14", "value": 40.0}]}]}
+    assert review(cover, tb, _held(("AAPL", "short", -50.0, 200.0)), True).approved[0].action == "COVER"
+    assert review(cover, tb, _held(("AAPL", "long", 50.0, 200.0)), True).dropped[0][1] == "no_short_to_cover"
+    sell = {"decisions": [{**cover["decisions"][0], "action": "SELL"}]}
+    assert review(sell, tb, _held(("AAPL", "short", -50.0, 200.0)), True).dropped[0][1] == "no_position_to_sell"
+    assert review(sell, tb, _held(("AAPL", "long", 50.0, 200.0)), True).approved[0].action == "SELL"
+
+
+def test_a_cover_frees_a_slot_for_the_next_short() -> None:
+    tb = toolbox_with({"rsi14": 78.2})
+    five = _held(*[(s, "long", 10.0, 100.0) for s in ("MSFT", "JPM", "XOM", "AMZN")], ("AAPL", "short", -10.0, 100.0))
+    both = {"decisions": [
+        {"symbol": "AAPL", "action": "COVER", "confidence": 0.5, "rationale": "AAPL RSI is 78.2.",
+         "evidence": [{"metric": "rsi14", "value": 78.2}]},
+        {"symbol": "NVDA", "action": "SHORT", "target_pct": 0.05, "confidence": 0.5, "rationale": "NVDA RSI is 78.2.",
+         "evidence": [{"metric": "rsi14", "value": 78.2}]}]}
+    r = review(both, tb, five, True)
+    assert [d.action for d in r.approved] == ["COVER", "SHORT"]
+
+
+def test_grok_client_translates_between_the_two_message_formats() -> None:
+    import httpx
+
+    from arena_workers.analyst.llm import GrokClient, to_openai_messages
+
+    seen: dict[str, Any] = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen["auth"] = request.headers["authorization"]
+        seen["body"] = json.loads(request.content)
+        return httpx.Response(200, json={
+            "choices": [{"message": {"content": None, "tool_calls": [
+                {"id": "call_1", "type": "function", "function": {"name": "get_portfolio", "arguments": "{}"}},
+                {"id": "call_2", "type": "function", "function": {"name": "get_indicators", "arguments": "not json"}}]}}],
+            "usage": {"prompt_tokens": 120, "completion_tokens": 30}})
+
+    client = GrokClient("grok-4.3", "test-key", "https://example.test/v1", transport=httpx.MockTransport(handler))
+    history: list[dict[str, Any]] = [
+        {"role": "user", "content": "Review."},
+        {"role": "assistant", "content": [{"type": "text", "text": "Looking."},
+                                          {"type": "tool_use", "id": "t1", "name": "get_portfolio", "input": {}}]},
+        {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "t1", "content": "{\"cash\": 1}"}]}]
+    resp = client.create("SYSTEM", history, [{"name": "get_portfolio", "description": "d",
+                                              "input_schema": {"type": "object", "properties": {}}}])
+    assert seen["auth"] == "Bearer test-key" and seen["body"]["model"] == "grok-4.3"
+    msgs = seen["body"]["messages"]
+    assert [m["role"] for m in msgs] == ["system", "user", "assistant", "tool"]
+    assert msgs[2]["tool_calls"][0]["function"]["name"] == "get_portfolio" and msgs[3]["tool_call_id"] == "t1"
+    assert seen["body"]["tools"][0]["function"]["parameters"]["type"] == "object"
+    assert resp.stop_reason == "tool_use" and resp.input_tokens == 120 and resp.output_tokens == 30
+    assert [b["name"] for b in resp.content] == ["get_portfolio", "get_indicators"]
+    assert resp.content[1]["input"] == {}  # unparseable arguments become an empty call, not a crash
+    assert to_openai_messages("S", [])[0] == {"role": "system", "content": "S"}
+
+
+def test_grok_client_error_never_leaks_the_key() -> None:
+    import httpx
+
+    from arena_workers.analyst.llm import GrokClient
+
+    client = GrokClient("grok-4.3", "secret-key-123", transport=httpx.MockTransport(
+        lambda r: httpx.Response(401, text="bad credentials")))
+    with pytest.raises(RuntimeError) as err:
+        client.create("S", [{"role": "user", "content": "x"}], [])
+    assert "401" in str(err.value) and "secret-key-123" not in str(err.value)
+
+
+def test_the_db_portfolio_shows_shorts_and_a_run_posts_a_short_order(
+        conn: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    """End to end on the real tables: a held short appears in the portfolio, and an approved SHORT reaches execution."""
+    from datetime import UTC, datetime
+
+    import httpx
+
+    from arena_workers.analyst.main import run_once
+    from arena_workers.common import db
+    from arena_workers.common.config import load_settings
+
+    db.seed_bots(conn)
+    bot = conn.execute("SELECT id FROM bots WHERE slug='analyst'").fetchone()
+    now = datetime(2026, 1, 5, 15, 0, tzinfo=UTC)  # 10:00 ET on a Monday
+    bars = make_bars([100.0 + i * 0.1 for i in range(100)], start=datetime(2026, 1, 5, 14, 0, tzinfo=UTC))
+    db.upsert_bars(conn, "AAPL", "5Min", bars)
+    conn.execute("INSERT INTO positions VALUES (%s,'MSFT',-10,400)", (bot["id"],))
+    from arena_workers.analyst.views import DbView
+    pf = DbView(conn, bot["id"], True).portfolio()
+    assert pf["positions"][0]["side"] == "short" and pf["positions"][0]["qty"] == -10
+    assert pf["open_slots"] == 4 and pf["limits"]["long_short"] is True
+
+    class Fake:
+        def __init__(self) -> None:
+            self.n = 0
+
+        def create(self, system: str, messages: list[Any], tools: list[Any]) -> LLMResponse:
+            self.n += 1
+            if self.n == 1:
+                return LLMResponse([{"type": "tool_use", "id": "a", "name": "get_indicators",
+                                     "input": {"symbol": "AAPL"}}], "tool_use")
+            ind = json.loads(messages[-1]["content"][0]["content"])
+            rsi = ind["rsi14"]
+            return LLMResponse([{"type": "tool_use", "id": "b", "name": "submit_decisions", "input": {"decisions": [{
+                "symbol": "AAPL", "action": "SHORT", "target_pct": 0.05, "confidence": 0.6,
+                "rationale": f"AAPL RSI is {rsi}.", "evidence": [{"metric": "rsi14", "value": rsi}]}]}}], "tool_use")
+
+    posted: list[dict[str, Any]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        posted.append(json.loads(request.content))
+        return httpx.Response(200, json={"status": "filled"})
+
+    monkeypatch.setenv("ARENA_FORCE_MARKET_OPEN", "1")
+    res = run_once(conn, Fake(), httpx.Client(transport=httpx.MockTransport(handler)), load_settings(), now)
+    assert res is not None and [d.action for d in res.approved] == ["SHORT"]
+    assert posted and posted[0]["side"] == "SHORT" and posted[0]["bot_slug"] == "analyst"
+    assert conn.execute("SELECT model FROM agent_runs").fetchone()["model"] == load_settings().grok_model

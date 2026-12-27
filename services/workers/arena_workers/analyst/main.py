@@ -4,6 +4,7 @@ import os
 import time
 import uuid
 from datetime import UTC, datetime, timedelta
+from datetime import time as dtime
 from typing import Any
 
 import httpx
@@ -15,7 +16,7 @@ from ..common.config import Settings, load_settings
 from ..common.models import Signal
 from ..common.submit import post_order, record_signal
 from .agent import RunResult, run_agent
-from .llm import AnthropicClient, LLMClient
+from .llm import GrokClient, LLMClient
 from .views import DbView
 
 log = logging.getLogger("analyst")
@@ -26,6 +27,13 @@ OFF_HOURS_EVERY = timedelta(hours=2)
 def due(now: datetime, last_run: datetime | None, market_open: bool) -> bool:
     gap = MARKET_EVERY if market_open else OFF_HOURS_EVERY
     return last_run is None or now - last_run >= gap
+
+
+FIRST_ENTRY, LAST_ENTRY = dtime(9, 45), dtime(15, 20)  # new equity positions only inside this window, ET
+
+
+def entries_open(now: datetime) -> bool:
+    return FIRST_ENTRY <= to_et(now).time() <= LAST_ENTRY
 
 
 def calls_today(conn: psycopg.Connection[dict[str, Any]], now: datetime) -> int:
@@ -55,7 +63,7 @@ def run_once(conn: psycopg.Connection[dict[str, Any]], client: LLMClient, http: 
     bot = conn.execute("SELECT id FROM bots WHERE slug='analyst'").fetchone()
     assert bot
     forced = os.environ.get("ARENA_FORCE_MARKET_OPEN") == "1" and s.env != "production"
-    view = DbView(conn, bot["id"], forced or equity_market_open(now))
+    view = DbView(conn, bot["id"], forced or equity_market_open(now), entries_open(now) or forced)
     t0 = time.monotonic()
     try:
         res = run_agent(client, view)
@@ -63,9 +71,9 @@ def run_once(conn: psycopg.Connection[dict[str, Any]], client: LLMClient, http: 
         log.error("agent run failed: %s", exc)
         from .guardrails import Review
         res = RunResult(Review(valid=False, error=f"exception: {exc}"))
-    store_run(conn, s.agent_model, res, now, int((time.monotonic() - t0) * 1000))
+    store_run(conn, s.grok_model, res, now, int((time.monotonic() - t0) * 1000))
     for d in res.approved:
-        sig = Signal("analyst", d.symbol, d.action, d.target_pct if d.action == "BUY" else 0.0,  # type: ignore[arg-type]
+        sig = Signal("analyst", d.symbol, d.action, d.target_pct if d.action in ("BUY", "SHORT") else 0.0,  # type: ignore[arg-type]
                      d.rationale, now, [e.model_dump() for e in d.evidence])
         sid = record_signal(conn, bot["id"], sig)
         try:
@@ -79,13 +87,14 @@ def run_once(conn: psycopg.Connection[dict[str, Any]], client: LLMClient, http: 
 def main() -> None:
     db.configure_logging("analyst")
     s = load_settings()
-    if not s.anthropic_key:
-        log.error("ANTHROPIC_API_KEY not set; the analyst will idle and hold")
-    client = AnthropicClient(s.agent_model, s.anthropic_key) if s.anthropic_key else None
+    if not s.grok_key:
+        log.error("GROK_API_KEY not set; the analyst will idle and hold")
+    client = (GrokClient(s.grok_model, s.grok_key, s.grok_base_url, os.environ.get("GROK_REASONING_EFFORT"))
+              if s.grok_key else None)
     with db.connect() as conn, httpx.Client() as http:
         db.seed_bots(conn)
         while True:
-            db.heartbeat(conn, "analyst", {"prompt_version": "v1", "model": s.agent_model})
+            db.heartbeat(conn, "analyst", {"prompt_version": "v1", "model": s.grok_model})
             now = datetime.now(UTC)
             last = conn.execute("SELECT max(started_at) AS t FROM agent_runs").fetchone()
             forced = os.environ.get("ARENA_FORCE_MARKET_OPEN") == "1" and s.env != "production"

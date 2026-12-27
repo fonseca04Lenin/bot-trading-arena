@@ -2,8 +2,8 @@
 
 - Scenarios: 18
 - Pass rate: 18/18 (100%)
-- Cassette source: `scripted` (scripted-policy); prompt version `v1`
-- Generated: 2026-11-02T18:13:18+00:00
+- Cassette source: `scripted` (scripted-policy); prompt version `v2`
+- Generated: 2026-12-27T01:39:17+00:00
 
 | Check | Pass rate |
 |---|---|

@@ -7,8 +7,10 @@
    `NOTIFY bar_closed, '<symbol>|<timestamp>'`. Reconnects use exponential backoff. Without keys it runs a synthetic walk.
 2. **Strategy workers** listen for `bar_closed`, load recent bars and the bot's position, call the pure `on_bar` function of each
    rule bot, store the signal and POST it to the execution service. They skip a signal that would only be refused for the cooldown.
-3. **The Analyst** is a forecast-driven day trader (`ForecastTrader`) that runs inside the strategy workers and asks Kronos, an
-   open-source model trained on candlesticks, for a forecast on every closed bar. The LLM version is parked; see below.
+3. **The Analyst** is an LLM agent run by xAI's Grok (`arena_workers/analyst`). Its own worker wakes every 30 minutes in the session and
+   every two hours outside it, lets the model read the portfolio and charts through four read-only tools, and checks every proposal in code
+   (guardrails) before an order goes to execution. It trades long or short, shorts equities only. A daily call budget caps the cost. It replaced
+   the Kronos forecasting model on Dec 27, 2026; that code (`ForecastTrader`, below) is kept but no bot uses it.
 4. **Execution** (Rust) validates, de-duplicates by idempotency key, applies the risk rules, routes to a broker adapter and books the fill.
 5. **Scorer** writes an equity snapshot per bot every 5 minutes and sends `NOTIFY equity_tick`.
 6. **API** serves REST, computes the leaderboard metrics, and relays `NOTIFY` events to WebSocket clients as `trade_filled`,
@@ -37,7 +39,7 @@ The Desk backtester replays daily candles with each bot's live params, so it now
 - A fill, the position change and the cash change commit in one transaction; any failure rolls all three back.
 - `/metrics` reports orders by status and p50/p95 signal-to-submit latency.
 
-## The Analyst's forecaster (Kronos)
+## The old Analyst's forecaster (Kronos, retired)
 
 The live Analyst makes no LLM calls, so the site needs no Anthropic key. On each closed 5-minute bar the strategy worker gives
 [Kronos-small](https://huggingface.co/NeoQuasar/Kronos-small) (MIT, 24.7M parameters, trained on candlesticks from 45 exchanges; paper at

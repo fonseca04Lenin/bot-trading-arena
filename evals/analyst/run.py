@@ -1,4 +1,4 @@
-"""Eval runner. Modes: replay (default, CI), seed (offline scripted cassettes), live (re-record with the real model)."""
+"""Eval runner. Modes: replay (default, CI), seed (offline scripted cassettes), live (re-record with Grok; needs GROK_API_KEY)."""
 
 import argparse
 import json
@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any
 
 from arena_workers.analyst.agent import run_agent
-from arena_workers.analyst.llm import AnthropicClient, CassetteClient, RecordingClient
+from arena_workers.analyst.llm import CassetteClient, GrokClient, RecordingClient
 from arena_workers.analyst.tools import ToolBox
 from arena_workers.analyst.version import PROMPT_VERSION
 from arena_workers.analyst.views import FixtureView
@@ -74,8 +74,9 @@ def main() -> int:
                 inner: Any = ScriptedClient(spec)
                 source, model = "scripted", "scripted-policy"
             else:
-                model = os.environ.get("AGENT_MODEL", "claude-sonnet-5-5")
-                inner = AnthropicClient(model, os.environ["ANTHROPIC_API_KEY"])
+                model = os.environ.get("GROK_MODEL", "grok-4.3")
+                inner = GrokClient(model, os.environ["GROK_API_KEY"],
+                                   os.environ.get("GROK_BASE_URL", "https://api.grok.com/v1"))
                 source = "live"
             client = RecordingClient(inner)
         run = run_agent(client, FixtureView(spec["view"]))
