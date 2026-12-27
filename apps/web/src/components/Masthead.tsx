@@ -4,7 +4,7 @@ import { longDateET, timeET } from "@/lib/format";
 import { ThemeToggle } from "./ThemeToggle";
 import { Ticker } from "./Ticker";
 
-const NAV = [["/", "Front Page"], ["/desk", "The Desk"], ["/colophon", "Colophon"], ["/glossary", "Glossary"]];
+const NAV = [["/", "Front Page"], ["/desk", "The Desk"], ["/results", "Results"], ["/colophon", "Colophon"], ["/glossary", "Glossary"]];
 
 export function Masthead({ page }: { page: FrontPage | null }) {
   return (

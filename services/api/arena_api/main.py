@@ -19,7 +19,7 @@ from fastapi import FastAPI, HTTPException, Query, Request, Response, WebSocket
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
-from . import backtest, board, db
+from . import backtest, board, db, results
 from .copy import GLOSSARY
 from .ratelimit import RateLimiter
 from .ws import Hub
@@ -134,6 +134,12 @@ async def front_page(response: Response) -> dict[str, Any]:
 async def list_bots(response: Response) -> list[dict[str, Any]]:
     cached(response, 10)
     return await board.leaderboard()
+
+
+@app.get("/api/results")
+async def live_results(response: Response) -> list[dict[str, Any]]:
+    cached(response, 300)
+    return await results.live_results()
 
 
 @app.get("/api/bots/{slug}")

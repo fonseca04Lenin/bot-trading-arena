@@ -37,3 +37,12 @@ for (const path of ["/", "/bots/analyst", "/desk", "/colophon", "/glossary"]) {
     expect(sw).toBeLessThanOrEqual(cw);
   });
 }
+
+test("the Results page shows live and backtest numbers side by side", async ({ page }) => {
+  await page.goto("/results");
+  await expect(page.getByRole("heading", { name: "The Results", level: 1 })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Live vs. Backtest" })).toBeVisible();
+  await expect(page.locator("table.results-table tbody tr")).toHaveCount(7);
+  await expect(page.locator("svg.history")).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Skill or Luck?" })).toBeVisible();
+});
