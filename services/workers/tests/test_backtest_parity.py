@@ -37,8 +37,7 @@ def test_live_path_matches_backtest(conn: psycopg.Connection[dict[str, Any]], mo
     db.seed_bots(conn)
     bars = walk()
     expected = generate_signals(Breakout(), "AAPL", bars)
-    expected_scorecard = generate_signals(Scorecard(), "AAPL", bars)
-    assert expected and expected_scorecard, "fixture should trigger signals"
+    assert expected, "fixture should trigger signals"
 
     posted: list[dict[str, Any]] = []
 
@@ -62,4 +61,5 @@ def test_live_path_matches_backtest(conn: psycopg.Connection[dict[str, Any]], mo
         process_bar(conn, client, "AAPL")
     live = [(p["side"]) for p in posted if p["bot_slug"] == "breakout"]
     assert live == [s.side for s in expected]
-    assert [p["side"] for p in posted if p["bot_slug"] == "analyst"] == [s.side for s in expected_scorecard]
+    # The Analyst is an LLM agent with its own worker now, so the strategy worker never signals for it.
+    assert not [p for p in posted if p["bot_slug"] == "analyst"]

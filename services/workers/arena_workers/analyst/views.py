@@ -13,6 +13,7 @@ class MarketView(Protocol):
     def portfolio(self) -> dict[str, Any]: ...
     def recent_trades(self, limit: int) -> list[dict[str, Any]]: ...
     def market_open(self) -> bool: ...
+    def entries_open(self) -> bool: ...
 
 
 def compute_indicators(bars: Sequence[Bar]) -> dict[str, Any]:
@@ -44,10 +45,13 @@ class FixtureView:
     def market_open(self) -> bool:
         return bool(self.data.get("market_open", True))
 
+    def entries_open(self) -> bool:
+        return bool(self.data.get("entries_open", True))
+
 
 class DbView:
-    def __init__(self, conn: Any, bot_id: int, now_open: bool) -> None:
-        self.conn, self.bot_id, self._open = conn, bot_id, now_open
+    def __init__(self, conn: Any, bot_id: int, now_open: bool, entries_open: bool = True) -> None:
+        self.conn, self.bot_id, self._open, self._entries = conn, bot_id, now_open, entries_open
 
     def bars(self, symbol: str, timeframe: str, limit: int) -> list[Bar]:
         from ..common import db
@@ -56,17 +60,20 @@ class DbView:
     def portfolio(self) -> dict[str, Any]:
         from ..common import db, metrics
         cash = float(self.conn.execute("SELECT amount FROM cash WHERE bot_id=%s", (self.bot_id,)).fetchone()["amount"])
-        pos = self.conn.execute("SELECT symbol, qty, avg_cost FROM positions WHERE bot_id=%s AND qty>0",
+        pos = self.conn.execute("SELECT symbol, qty, avg_cost FROM positions WHERE bot_id=%s AND qty<>0",
                                 (self.bot_id,)).fetchall()
         held = []
         for p in pos:
             px = db.latest_price(self.conn, p["symbol"]) or float(p["avg_cost"])
-            held.append({"symbol": p["symbol"], "qty": float(p["qty"]), "avg_cost": round(float(p["avg_cost"]), 2),
-                         "last": round(px, 2)})
+            qty = float(p["qty"])  # negative for a short
+            held.append({"symbol": p["symbol"], "side": "long" if qty > 0 else "short", "qty": qty,
+                         "avg_cost": round(float(p["avg_cost"]), 2), "last": round(px, 2)})
         eq = metrics.equity_of(cash, [(h["qty"], h["last"]) for h in held])
         return {"cash": round(cash, 2), "equity": round(eq, 2), "positions": held,
                 "open_slots": max(0, 5 - len(held)),
-                "limits": {"max_positions": 5, "buy_target_pct": [0.05, 0.10], "long_only": True},
+                "limits": {"max_positions": 5, "entry_target_pct": [0.05, 0.10], "long_short": True,
+                           "shorts": "equities only, total short exposure at most 50% of equity",
+                           "equity_entries": "09:45 to 15:20 ET only"},
                 "universe": list(UNIVERSE)}
 
     def recent_trades(self, limit: int) -> list[dict[str, Any]]:
@@ -79,3 +86,6 @@ class DbView:
 
     def market_open(self) -> bool:
         return self._open
+
+    def entries_open(self) -> bool:
+        return self._entries

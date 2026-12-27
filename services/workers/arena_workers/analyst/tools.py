@@ -20,7 +20,7 @@ TOOLS: list[dict[str, Any]] = [
     {"name": "submit_decisions", "description": "Submit your final decisions. Call exactly once, last.",
      "input_schema": {"type": "object", "properties": {
          "decisions": {"type": "array", "items": {"type": "object", "properties": {
-             "symbol": {"type": "string"}, "action": {"type": "string", "enum": ["BUY", "SELL", "HOLD"]},
+             "symbol": {"type": "string"}, "action": {"type": "string", "enum": ["BUY", "SELL", "SHORT", "COVER", "HOLD"]},
              "target_pct": {"type": "number"}, "confidence": {"type": "number"},
              "rationale": {"type": "string"},
              "evidence": {"type": "array", "items": {"type": "object", "properties": {

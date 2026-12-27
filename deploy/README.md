@@ -12,11 +12,18 @@ Deployment needs accounts and DNS that only the owner can grant, so it is a chec
    | ingest | `deploy/Dockerfile.python` | `arena-ingest` |
    | strategies | `deploy/Dockerfile.python` | `arena-strategies` |
    | scorer | `deploy/Dockerfile.python` | `arena-scorer` |
+   | analyst | `deploy/Dockerfile.python` | `arena-analyst` |
 
    Environment: `ARENA_ENV=production`, `DATABASE_URL`, a long random `ARENA_KEY` (shared by execution and the workers),
    `EXECUTION_URL`, `MARKET_DATA_SOURCE=alpaca`, `ALPACA_API_KEY` / `ALPACA_API_SECRET` (paper keys),
    `ALPACA_TRADING_BASE_URL=https://paper-api.alpaca.markets`, and `CORS_ORIGINS=https://arena.elvinfonseca.com`.
    In production the execution service refuses a default `ARENA_KEY`, ignores `ARENA_FORCE_MARKET_OPEN`, and ingest refuses synthetic data.
+
+   The **analyst** service needs the same `DATABASE_URL`, `ARENA_KEY` and `EXECUTION_URL` as the workers, plus `GROK_API_KEY` (from your xAI
+   account) and optionally `GROK_MODEL` (default `grok-4.3`), `GROK_BASE_URL` (default `https://api.grok.com/v1`), `GROK_REASONING_EFFORT`
+   and `AGENT_MAX_CALLS_PER_DAY` (default 30, a hard ceiling on cost). Without a key it logs an error and holds. The Kronos model is no longer
+   used by any bot, so set `KRONOS_DISABLED=1` on the strategies service (it then skips loading the model and frees about 550 MB of RAM), and build with
+   `WITH_KRONOS=0` to drop roughly 700 MB from the image.
 
    The image installs CPU-only torch and the Kronos weights for the Analyst, which adds roughly 700 MB to the image and needs about
    550 MB of RAM on the **strategies** service. Give that service at least 1 GB. To build without the model, set the build argument

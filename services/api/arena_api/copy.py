@@ -17,10 +17,9 @@ BOT_COPY: dict[str, str] = {
     "orb": "A day trader that only bets on falls. It watches the first five minutes of the session: if that candle closes "
            "down it sells short, with a stop at the other end of the candle, and if it closes up it stays out. It closes "
            "everything before the bell and never holds overnight.",
-    "analyst": "A day trader run by a forecasting model. Every five minutes it asks Kronos†, an open-source AI trained on "
-               "candlestick charts, to simulate the next 30 minutes 16 times. It buys when most simulations end higher and "
-               "sells short when most end lower, then closes when the forecast turns, on a stop-loss, or before the bell. "
-               "It never holds shares overnight.",
+    "analyst": "An AI trader run by xAI's Grok. Every 30 minutes in the session and every two hours outside it, it reads "
+               "its portfolio and the charts, then proposes trades, long or short, each with a plain-English reason. "
+               "Code checks every proposal against the rules before an order goes out.",
 }
 
 GLOSSARY: list[dict[str, str]] = [

@@ -1,8 +1,8 @@
 {
- "generated": "2026-11-02T18:13:18+00:00",
+ "generated": "2026-12-27T01:39:17+00:00",
  "source": "scripted",
  "model": "scripted-policy",
- "prompt_version": "v1",
+ "prompt_version": "v2",
  "scenarios": 18,
  "passed": 18,
  "pass_rate": 1.0,

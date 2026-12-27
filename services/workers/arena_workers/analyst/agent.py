@@ -47,7 +47,7 @@ def run_agent(client: LLMClient, view: MarketView) -> RunResult:
             break
         submit = next((c for c in calls if c["name"] == "submit_decisions"), None)
         if submit:
-            result.review = review(submit["input"], tools, view.portfolio(), view.market_open())
+            result.review = review(submit["input"], tools, view.portfolio(), view.market_open(), view.entries_open())
             break
         results = [{"type": "tool_result", "tool_use_id": c["id"],
                     "content": json.dumps(tools.call(c["name"], c.get("input", {})))} for c in calls]
