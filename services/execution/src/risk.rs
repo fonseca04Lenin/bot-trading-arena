@@ -18,8 +18,10 @@ pub const DAILY_LOSS_LIMIT: Decimal = dec!(0.03);
 /// the trend bots' worst falls were 21-27%, so 30% is outside what they do when they are working.
 pub const MAX_DRAWDOWN: Decimal = dec!(0.30);
 pub const COOLDOWN_MINUTES: i64 = 5;
-/// Short positions may not exceed this share of equity in total.
+/// Short positions may not exceed this share of equity in total, unless the bot's params set `max_short_book`.
 pub const SHORT_BOOK_MAX: Decimal = dec!(0.50);
+/// No bot may set `max_short_book` above this: with no leverage, shorts worth more than the whole account are out.
+pub const SHORT_BOOK_CEILING: Decimal = dec!(1.0);
 pub const SLIPPAGE: Decimal = dec!(0.0002);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -85,6 +87,8 @@ pub struct Inputs {
     pub allow_short: bool,
     /// Market value of the shorts the bot already has open.
     pub short_exposure: Decimal,
+    /// Most the shorts may total as a share of equity, already clamped to the ceiling.
+    pub short_book_max: Decimal,
     pub target_pct: Decimal,
     pub price: Decimal,
     pub in_cooldown: bool,
@@ -104,6 +108,14 @@ pub fn position_cap(requested: Option<Decimal>) -> Decimal {
     match requested {
         Some(p) if p > Decimal::ZERO => p.min(MAX_BUY_PCT_CEILING),
         _ => MAX_BUY_PCT,
+    }
+}
+
+/// The short-book cap a bot asked for, kept inside (0, ceiling]. Anything unusable falls back to the default.
+pub fn short_book_cap(requested: Option<Decimal>) -> Decimal {
+    match requested {
+        Some(p) if p > Decimal::ZERO => p.min(SHORT_BOOK_CEILING),
+        _ => SHORT_BOOK_MAX,
     }
 }
 
@@ -241,8 +253,11 @@ pub fn size_order(i: &Inputs) -> Result<Decimal, String> {
                 return Err(format!("target_pct outside (0, {}]", i.max_pct));
             }
             let notional = i.equity * i.target_pct;
-            if i.short_exposure + notional > i.equity * SHORT_BOOK_MAX {
-                return Err("short exposure limit: 50% of equity".into());
+            if i.short_exposure + notional > i.equity * i.short_book_max {
+                return Err(format!(
+                    "short exposure limit: {}% of equity",
+                    (i.short_book_max * dec!(100)).normalize()
+                ));
             }
             let fill_px = i.price * (Decimal::ONE - SLIPPAGE);
             // Brokers do not lend fractional shares, so shorts are whole shares.
@@ -282,6 +297,7 @@ mod tests {
             held_qty: Decimal::ZERO,
             allow_short: false,
             short_exposure: Decimal::ZERO,
+            short_book_max: SHORT_BOOK_MAX,
             target_pct: dec!(0.10),
             price: dec!(100),
             in_cooldown: false,
@@ -496,6 +512,28 @@ mod tests {
             .starts_with("short exposure limit"));
         i.short_exposure = dec!(40000);
         assert!(size_order(&i).is_ok());
+    }
+
+    #[test]
+    fn a_bot_may_raise_its_short_book_cap_up_to_the_ceiling() {
+        assert_eq!(short_book_cap(None), dec!(0.50));
+        assert_eq!(short_book_cap(Some(dec!(0.80))), dec!(0.80));
+        assert_eq!(short_book_cap(Some(dec!(3))), dec!(1.0));
+        assert_eq!(short_book_cap(Some(dec!(0))), dec!(0.50));
+        let mut i = shorter();
+        i.max_pct = position_cap(Some(dec!(0.20)));
+        i.target_pct = dec!(0.20);
+        i.short_exposure = dec!(60000); // 60,000 + 20,000 passes 100% of 100,000 but not the default 50%
+        assert!(size_order(&i)
+            .unwrap_err()
+            .starts_with("short exposure limit: 50%"));
+        i.short_book_max = short_book_cap(Some(dec!(1.0)));
+        assert!(size_order(&i).is_ok());
+        i.short_exposure = dec!(81000);
+        assert_eq!(
+            size_order(&i).unwrap_err(),
+            "short exposure limit: 100% of equity"
+        );
     }
 
     #[test]
