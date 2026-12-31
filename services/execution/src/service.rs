@@ -137,6 +137,7 @@ impl Service {
         let params: serde_json::Value = bot.get("params");
         let allow_short = params["allow_short"] == true;
         let max_pct = risk::position_cap(param(&params, "max_position_pct"));
+        let short_book_max = risk::short_book_cap(param(&params, "max_short_book"));
         let daily_loss_limit = param(&params, "daily_loss_limit").unwrap_or_default();
         let max_drawdown = param(&params, "max_drawdown").unwrap_or_default();
         let profile = if params["risk_profile"] == "benchmark" {
@@ -229,6 +230,7 @@ impl Service {
                 held_qty: held,
                 allow_short,
                 short_exposure,
+                short_book_max,
                 target_pct: req.target_pct,
                 price,
                 in_cooldown,

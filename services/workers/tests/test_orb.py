@@ -127,3 +127,24 @@ def test_after_hours_candles_are_ignored_too() -> None:
     after = [bar(i, 100.0, 100.1, 99.9, 100.0, start=close) for i in range(3)]
     # The last candle is an after-hours one: there is nothing to decide on, so it must not act on it.
     assert OpeningRange().on_bar("SPY", _day_with_premarket(6 * 60 + 15) + after, held) is None
+
+
+def test_the_live_day_trader_sizes_bigger_than_the_old_ten_percent_cap() -> None:
+    from arena_workers.common.db import BOT_SEED
+
+    params = next(b["params"] for b in BOT_SEED if b["slug"] == "orb")
+    assert params["max_position_pct"] == 0.20 and params["max_short_book"] == 1.0
+    live = build_strategy("orb", params)
+    old = build_strategy("orb", {"risk_pct": 0.001, "allow_long": False})
+    assert isinstance(live, OpeningRange) and live.max_pct == 0.20 and old.max_pct == 0.10  # type: ignore[union-attr]
+    wide = bar(0, 100.0, 100.8, 99.8, 99.9)  # a stop 0.9% above the entry
+    big, small = live.on_bar("SPY", [wide], None), old.on_bar("SPY", [wide], None)
+    assert big is not None and small is not None and big.side == small.side == "SHORT"
+    assert small.target_pct == 0.10 and big.target_pct == 0.20  # both hit their caps; the new one is twice as big
+    narrow = bar(0, 100.0, 100.1, 99.5, 99.9)  # a stop 0.2% above the entry
+    assert live.on_bar("SPY", [narrow], None).target_pct == 0.20  # type: ignore[union-attr]
+    # The opening-range filter (at most 1.5% wide) keeps every stop under about 1.5%, and 0.3% of equity risked over a
+    # 1.5% stop is 20% of equity, so every trade now sizes at the cap: a flat 20% of equity per short.
+    widest = bar(0, 100.0, 101.3, 99.8, 99.9)  # a stop 1.4% above the entry
+    sized = live.on_bar("SPY", [widest], None)
+    assert sized is not None and sized.target_pct == 0.20

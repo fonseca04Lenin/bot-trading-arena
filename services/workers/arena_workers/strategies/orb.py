@@ -9,8 +9,8 @@ Profits from Opening Range Breakout (ORB) Day Trading Strategy on S&P 500 ETF" (
 3. Hold until the stop is hit or the session is nearly over, then close. Nothing is ever held overnight.
 
 Two additions of my own: skip days when the opening candle is unusually tiny or huge, and size each trade so
-a stop-out costs about `risk_pct` of equity (a wide stop means a smaller position), capped at the 10% the
-execution service allows. The strategy is rules-only and pure, like the other bots. Day trading rewards luck as
+a stop-out costs about `risk_pct` of equity (a wide stop means a smaller position), capped at `max_pct` of equity
+(the execution service enforces the bot's `max_position_pct`, at most 20%). The strategy is rules-only and pure, like the other bots. Day trading rewards luck as
 well as skill over a few weeks, so treat early results as noise.
 """
 
